@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>亚马逊多店铺销量自动整合工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        .drop-zone {
+            border: 2px dashed #cbd5e1;
+            transition: all 0.3s ease;
+        }
+        .drop-zone.dragging {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        /* 添加淡出动画 */
+        .fade-out {
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans">
+
+    <div class="max-w-4xl mx-auto px-4 py-8">
+        <!-- 头部区域 -->
+        <div class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-slate-800 mb-2">📦 亚马逊多店铺销量整合工具</h1>
+            <p class="text-slate-600">按（子）ASIN 维度自动去重并汇总各店销量</p>
+        </div>
+
+        <!-- 上传区域 -->
+        <div class="bg-white rounded-xl shadow-sm p-6 mb-6">
+            <div id="dropZone" class="drop-zone rounded-lg p-10 text-center cursor-pointer hover:bg-slate-50 transition-colors">
+                <div class="flex flex-col items-center">
+                    <svg class="w-12 h-12 text-slate-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                    </svg>
+                    <p class="text-lg text-slate-700 font-medium">点击或拖拽文件到此处</p>
+                    <p class="text-sm text-slate-500 mt-2">支持多次分批上传，点击文件名可单独移除</p>
+                    <input type="file" id="fileInput" class="hidden" multiple accept=".csv,.xlsx,.xls">
+                </div>
+            </div>
+            
+            <!-- 文件列表 -->
+            <div id="fileList" class="mt-4 hidden border-t border-slate-50 pt-4">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider">已载入的文件清单：</h3>
+                    <button id="resetBtn" class="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-red-50 text-red-600 border border-red-100 rounded-md hover:bg-red-600 hover:text-white transition-all font-semibold">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                        一键清空全部
+                    </button>
+                </div>
+                <div id="fileItems" class="flex flex-wrap gap-2"></div>
+            </div>
+        </div>
+
+        <!-- 统计摘要 -->
+        <div id="summary" class="hidden grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+            <div class="bg-blue-50 border border-blue-100 p-4 rounded-lg text-center shadow-sm">
+                <p class="text-blue-600 text-[10px] font-bold uppercase tracking-widest">已处理文件</p>
+                <p id="statFiles" class="text-2xl font-black text-blue-900 mt-1">0</p>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-100 p-4 rounded-lg text-center shadow-sm">
+                <p class="text-emerald-600 text-[10px] font-bold uppercase tracking-widest">去重 ASIN 数</p>
+                <p id="statAsins" class="text-2xl font-black text-emerald-900 mt-1">0</p>
+            </div>
+            <div class="bg-indigo-50 border border-indigo-100 p-4 rounded-lg text-center shadow-sm">
+                <p class="text-indigo-600 text-[10px] font-bold uppercase tracking-widest">累计销量总计</p>
+                <p id="statUnits" class="text-2xl font-black text-indigo-900 mt-1">0</p>
+            </div>
+        </div>
+
+        <!-- 结果表格 -->
+        <div id="resultArea" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden hidden">
+            <div class="p-4 border-b border-slate-100 flex justify-between items-center bg-white sticky top-0 z-10">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <span class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
+                    实时汇总预览
+                </h2>
+                <button id="exportBtn" class="bg-slate-800 hover:bg-slate-900 text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-all transform active:scale-95 shadow-md flex items-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    导出汇总表 (.xlsx)
+                </button>
+            </div>
+            <div class="overflow-x-auto max-h-[600px]">
+                <table class="w-full text-left border-collapse text-sm">
+                    <thead>
+                        <tr class="bg-slate-50 text-slate-500 font-bold text-[10px] uppercase tracking-wider">
+                            <th class="px-6 py-4 border-b">（子）ASIN</th>
+                            <th class="px-6 py-4 border-b text-center">销量合计</th>
+                            <th class="px-6 py-4 border-b">涉及店铺清单</th>
+                        </tr>
+                    </thead>
+                    <tbody id="resultBody" class="divide-y divide-slate-100">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const fileList = document.getElementById('fileList');
+        const fileItems = document.getElementById('fileItems');
+        const resultArea = document.getElementById('resultArea');
+        const resultBody = document.getElementById('resultBody');
+        const exportBtn = document.getElementById('exportBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const summary = document.getElementById('summary');
+
+        // 数据存储中心: Map<文件名, 数据数组>
+        let fileDataStore = new Map();
+
+        // 事件监听
+        dropZone.onclick = () => fileInput.click();
+        dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('dragging'); };
+        dropZone.ondragleave = () => dropZone.classList.remove('dragging');
+        dropZone.ondrop = (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragging');
+            handleFiles(e.dataTransfer.files);
+        };
+        fileInput.onchange = (e) => handleFiles(e.target.files);
+
+        // --- 核心修复：一键清空逻辑 ---
+        resetBtn.onclick = () => {
+            // 直接执行重置，不需要二次确认（如果需要确认可以保留 if）
+            fileDataStore.clear(); 
+            fileInput.value = '';  
+            
+            // 彻底重置 DOM
+            fileItems.innerHTML = '';
+            resultBody.innerHTML = '';
+            
+            // 隐藏所有面板
+            fileList.classList.add('hidden');
+            summary.classList.add('hidden');
+            resultArea.classList.add('hidden');
+            
+            console.log("数据已全部清空");
+        };
+
+        async function handleFiles(files) {
+            if (files.length === 0) return;
+
+            const tasks = [];
+            for (let file of files) {
+                if (fileDataStore.has(file.name)) {
+                    console.warn(`跳过重复文件: ${file.name}`);
+                    continue;
+                }
+                tasks.push(processFile(file));
+            }
+
+            if (tasks.length > 0) {
+                await Promise.all(tasks);
+                renderAll();
+            }
+            fileInput.value = '';
+        }
+
+        function processFile(file) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const data = new Uint8Array(e.target.result);
+                        const workbook = XLSX.read(data, { type: 'array' });
+                        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                        const jsonData = XLSX.utils.sheet_to_json(firstSheet);
+                        
+                        const rows = [];
+                        jsonData.forEach(row => {
+                            const asin = row['（子）ASIN'] || row['Child ASIN'];
+                            // 尝试多个可能的列名：已订购商品数量、Units Ordered
+                            const unitsStr = row['已订购商品数量'] || row['Units Ordered'] || 0;
+                            if (asin) {
+                                const units = parseInt(String(unitsStr).replace(/,/g, '')) || 0;
+                                rows.push({ asin, units });
+                            }
+                        });
+                        fileDataStore.set(file.name, rows);
+                    } catch (err) {
+                        console.error("解析文件失败:", file.name, err);
+                    }
+                    resolve();
+                };
+                reader.readAsArrayBuffer(file);
+            });
+        }
+
+        function removeFile(fileName) {
+            fileDataStore.delete(fileName);
+            renderAll();
+        }
+
+        function renderAll() {
+            fileItems.innerHTML = '';
+            
+            // 如果清空了，隐藏界面
+            if (fileDataStore.size === 0) {
+                fileList.classList.add('hidden');
+                summary.classList.add('hidden');
+                resultArea.classList.add('hidden');
+                return;
+            }
+
+            // 显示面板
+            fileList.classList.remove('hidden');
+            summary.classList.remove('hidden');
+            resultArea.classList.remove('hidden');
+
+            // 渲染标签
+            fileDataStore.forEach((_, fileName) => {
+                const tag = document.createElement('div');
+                tag.className = "group flex items-center gap-2 pl-3 pr-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 hover:border-red-200 hover:text-red-600 transition-all cursor-pointer shadow-sm active:bg-red-50";
+                tag.innerHTML = `
+                    <span class="max-w-[180px] truncate">${fileName}</span>
+                    <span class="text-slate-300 group-hover:text-red-400 font-bold">✕</span>
+                `;
+                tag.onclick = () => removeFile(fileName);
+                fileItems.appendChild(tag);
+            });
+
+            // 汇总计算
+            const combined = {};
+            fileDataStore.forEach((rows, fileName) => {
+                const shopName = fileName.replace(/\.[^/.]+$/, "");
+                rows.forEach(row => {
+                    if (!combined[row.asin]) {
+                        combined[row.asin] = { units: 0, shops: new Set() };
+                    }
+                    combined[row.asin].units += row.units;
+                    combined[row.asin].shops.add(shopName);
+                });
+            });
+
+            // 排序 ASIN（销量降序）
+            const sortedAsins = Object.keys(combined).sort((a, b) => combined[b].units - combined[a].units);
+            resultBody.innerHTML = '';
+            let totalUnitsSum = 0;
+
+            sortedAsins.forEach(asin => {
+                const item = combined[asin];
+                totalUnitsSum += item.units;
+                const row = document.createElement('tr');
+                row.className = "hover:bg-slate-50 transition-colors";
+                row.innerHTML = `
+                    <td class="px-6 py-4 font-mono font-bold text-blue-600">${asin}</td>
+                    <td class="px-6 py-4 text-center font-black text-slate-800">${item.units.toLocaleString()}</td>
+                    <td class="px-6 py-4">
+                        <div class="flex flex-wrap gap-1">
+                            ${Array.from(item.shops).map(s => `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] border border-slate-200 font-medium">${s}</span>`).join('')}
+                        </div>
+                    </td>
+                `;
+                resultBody.appendChild(row);
+            });
+
+            // 更新统计数据
+            document.getElementById('statFiles').textContent = fileDataStore.size;
+            document.getElementById('statAsins').textContent = sortedAsins.length;
+            document.getElementById('statUnits').textContent = totalUnitsSum.toLocaleString();
+        }
+
+        exportBtn.onclick = () => {
+            if (fileDataStore.size === 0) return;
+
+            const combined = {};
+            fileDataStore.forEach((rows, fileName) => {
+                const shopName = fileName.replace(/\.[^/.]+$/, "");
+                rows.forEach(row => {
+                    if (!combined[row.asin]) combined[row.asin] = { units: 0, shops: new Set() };
+                    combined[row.asin].units += row.units;
+                    combined[row.asin].shops.add(shopName);
+                });
+            });
+
+            const exportRows = Object.keys(combined)
+                .sort((a, b) => combined[b].units - combined[a].units)
+                .map(asin => ({
+                    '（子）ASIN': asin,
+                    '销量合计': combined[asin].units,
+                    '来源店铺列表': Array.from(combined[asin].shops).join('; ')
+                }));
+
+            const ws = XLSX.utils.json_to_sheet(exportRows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "销量汇总");
+            XLSX.writeFile(wb, `ASIN汇总_${new Date().toLocaleDateString()}.xlsx`);
+        };
+    </script>
+</body>
+</html>
